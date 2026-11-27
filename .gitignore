@@ -1,0 +1,26 @@
+# Build output & compiled binaries
+[Bb]in/
+**/[Bb]in/
+[Oo]bj/
+**/[Oo]bj/
+**/DLLs/
+
+# Visual Studio, Rider & IDE files
+.vs/
+**/.vs/
+.idea/
+**/.idea/
+.vscode/
+**/.vscode/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+*.DotSettings.user
+
+# OS generated files
+.DS_Store
+Thumbs.db
+
+# Local untracked folder
+Others/

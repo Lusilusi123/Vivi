@@ -1,0 +1,622 @@
+using System.Collections.Generic;
+using System.Linq;
+using UnityEngine;
+using Sentry.Internal.Extensions;
+
+namespace MalumMenu;
+public static class MalumESP
+{
+    private static bool _freecamActive;
+    private static bool _resolutionChangeNeeded;
+    public static void SporeCloudVision(Mushroom mushroom)
+    {
+        if (CheatToggles.noShadows)
+        {
+            // Change the Z axis position of spore clouds as to make players appear above them
+            mushroom.sporeMask.transform.position = new Vector3(mushroom.sporeMask.transform.position.x, mushroom.sporeMask.transform.position.y, -1);
+            return;
+        }
+
+        // Normal Z axis position: 5f
+        mushroom.sporeMask.transform.position = new Vector3(mushroom.sporeMask.transform.position.x, mushroom.sporeMask.transform.position.y, 5f);
+    }
+
+    public static bool IsFullbrightActive()
+    {
+        // Fullbright is automatically activated when being a ghost, zooming out, spectating other players, or "freecamming"
+        // This is done to avoid issues with shadows
+        if (CheatToggles.noShadows) return true;
+        if (PlayerControl.LocalPlayer?.Data != null && PlayerControl.LocalPlayer.Data.IsDead) return true;
+        if (Camera.main == null) return false;
+        if (Camera.main.orthographicSize > 3f) return true;
+        var cam = Camera.main.gameObject.GetComponent<FollowerCamera>();
+        if (cam != null && cam.Target != PlayerControl.LocalPlayer) return true;
+        return false;
+    }
+
+    public static bool IsMouseOverActiveMenuGUI()
+    {
+        var mousePos = Input.mousePosition;
+        var guiMousePos = new Vector2(mousePos.x, Screen.height - mousePos.y);
+
+        if (MenuUI.isGUIActive && MenuUI._windowRect.Contains(guiMousePos))
+        {
+            return true;
+        }
+
+        bool keepOpen = MalumMenu.menuKeepSubwindowsOpen?.Value ?? false;
+        bool subwindowsActive = !MalumMenu.isPanicked && (MenuUI.isGUIActive || keepOpen);
+        if (subwindowsActive)
+        {
+            if (CheatToggles.showConsole && UIHelpers.ScaledWindowRect(ConsoleUI.windowRect, CheatToggles.GetWindowScale("Console")).Contains(guiMousePos)) return true;
+            if (CheatToggles.showDebugConsole && UIHelpers.ScaledWindowRect(DebugUI.windowRect, CheatToggles.GetWindowScale("RPCConsole")).Contains(guiMousePos)) return true;
+            if (CheatToggles.showSabotageMenu && UIHelpers.ScaledWindowRect(SabotageUI.windowRect, CheatToggles.GetWindowScale("Sabotage")).Contains(guiMousePos)) return true;
+            if (CheatToggles.showDoorsMenu && UIHelpers.ScaledWindowRect(DoorsUI.windowRect, CheatToggles.GetWindowScale("Doors")).Contains(guiMousePos)) return true;
+            if (CheatToggles.showProtectMenu && UIHelpers.ScaledWindowRect(ProtectUI.windowRect, CheatToggles.GetWindowScale("Protect")).Contains(guiMousePos)) return true;
+            if (CheatToggles.showRolesMenu && UIHelpers.ScaledWindowRect(RolesUI.windowRect, CheatToggles.GetWindowScale("Roles")).Contains(guiMousePos)) return true;
+            if (CheatToggles.showTasksMenu && UIHelpers.ScaledWindowRect(TasksUI.windowRect, CheatToggles.GetWindowScale("Tasks")).Contains(guiMousePos)) return true;
+            if (CheatToggles.showChatLog && UIHelpers.ScaledWindowRect(ChatLogUI.windowRect, CheatToggles.GetWindowScale("ChatLog")).Contains(guiMousePos)) return true;
+            if (CheatToggles.showWindowScales && UIHelpers.ScaledWindowRect(WindowScalesUI.windowRect, CheatToggles.GetWindowScale("WindowScales")).Contains(guiMousePos)) return true;
+            if (CheatToggles.showKeybindSettings && UIHelpers.ScaledWindowRect(KeybindsUI.windowRect, CheatToggles.GetWindowScale("Keybinds")).Contains(guiMousePos)) return true;
+        }
+
+        if (CheatToggles.showWardrobeOverlay && UIHelpers.ScaledWindowRect(InventoryOutfitsUI.windowRect, CheatToggles.GetWindowScale("Wardrobe")).Contains(guiMousePos)) return true;
+
+        var hydraRect = MenuUI.GetHydraRect();
+        if (hydraRect.width > 0 && hydraRect.Contains(guiMousePos))
+        {
+            return true;
+        }
+
+        var devMenuRect = MenuUI.GetDevMenuRect();
+        if (devMenuRect.width > 0 && devMenuRect.Contains(guiMousePos))
+        {
+            return true;
+        }
+
+        // The on-screen radar: clicks there drive the radar (door buttons / right-click TP), not world-TP.
+        if (CheatToggles.radar && RadarUI.WindowRect.width > 0 && RadarUI.WindowRect.Contains(guiMousePos))
+        {
+            return true;
+        }
+
+        return false;
+    }
+
+    private static bool IsMatchInfoGuideActive()
+    {
+        try
+        {
+            var guideType = System.Type.GetType("MatchInfoGuide, Assembly-CSharp") ?? System.Type.GetType("MatchInfoGuide");
+            if (guideType != null)
+            {
+                var instanceProp = guideType.GetProperty("Instance");
+                if (instanceProp != null)
+                {
+                    var instance = instanceProp.GetValue(null, null);
+                    if (instance != null)
+                    {
+                        var activeProp = guideType.GetProperty("IsActive") ?? guideType.GetProperty("isActive");
+                        if (activeProp != null)
+                        {
+                            var val = activeProp.GetValue(instance, null);
+                            if (val is bool b) return b;
+                        }
+                    }
+                }
+            }
+        }
+        catch { }
+        return false;
+    }
+
+    public static void ZoomOut(HudManager hudManager)
+    {
+        if (Camera.main == null || hudManager == null) return;
+
+        if (CheatToggles.zoomOut)
+        {
+            bool lobbyBusy = Utils.isLobby && (
+                (FriendsListUI.Instance != null && FriendsListUI.Instance.IsOpen) ||
+                (GameStartManager.Instance != null && GameStartManager.Instance.LobbyInfoPane != null && GameStartManager.Instance.LobbyInfoPane.LobbyViewSettingsPane != null && GameStartManager.Instance.LobbyInfoPane.LobbyViewSettingsPane.gameObject.activeSelf) ||
+                (GameStartManager.Instance != null && GameStartManager.Instance.RulesEditPanel != null && GameStartManager.Instance.RulesEditPanel.gameObject.activeSelf)
+            );
+            bool isWardrobeOpen = PlayerCustomizationMenu.Instance != null && PlayerCustomizationMenu.Instance.gameObject != null && PlayerCustomizationMenu.Instance.gameObject.activeInHierarchy;
+            if (IsMouseOverActiveMenuGUI() || (hudManager.Chat != null && hudManager.Chat.IsOpenOrOpening) || IsMatchInfoGuideActive() || isWardrobeOpen || lobbyBusy) return;
+
+            _resolutionChangeNeeded = true;
+
+            if (Input.GetAxis("Mouse ScrollWheel") < 0f) // Zoom out
+            {
+                // Both the main camera and the UI camera need to be adjusted
+                Camera.main.orthographicSize++;
+                hudManager.UICamera.orthographicSize++;
+
+                // Utils.AdjustResolution() seems to be needed to properly sync the game's UI after a change in orthographicSize
+                Utils.AdjustResolution();
+            }
+            else if (Input.GetAxis("Mouse ScrollWheel") > 0f)
+            {
+                // Zoom in
+                if (!(Camera.main.orthographicSize > 3f)) return; // Never go below the default orthographicSize: 3f
+
+                Camera.main.orthographicSize--;
+                hudManager.UICamera.orthographicSize--;
+
+                Utils.AdjustResolution();
+            }
+        }
+        else
+        {
+            // orthographicSize is reset to default value: 3f
+            Camera.main.orthographicSize = 3f;
+            hudManager.UICamera.orthographicSize = 3f;
+
+            // Utils.AdjustResolution() is invoked one last time to prevent issues with UI
+            if (_resolutionChangeNeeded)
+            {
+                Utils.AdjustResolution();
+                _resolutionChangeNeeded = false;
+            }
+        }
+    }
+
+    // True when Among Us's own Colorblind mode is on. While it is, the game draws each player's colour
+    // name (e.g. "Red") beneath them, so we lift our nametags a bit to stop them overlapping it.
+    private static bool IsColorBlindMode()
+    {
+        try
+        {
+            var settings = AmongUs.Data.DataManager.Settings;
+            return settings != null && settings.Accessibility != null && settings.Accessibility.ColorBlindMode;
+        }
+        catch { return false; }
+    }
+
+    public static void MeetingNametags(MeetingHud meetingHud)
+    {
+        if (meetingHud == null || meetingHud.playerStates == null) return;
+
+        foreach (var playerState in meetingHud.playerStates)
+        {
+            if (playerState == null || playerState.NameText == null) continue;
+
+            try
+            {
+                // Fetch the NetworkedPlayerInfo of each playerState
+                byte targetId = PlayerVoteAreaHelper.GetPlayerId(playerState);
+                var data = GameData.Instance != null ? GameData.Instance.GetPlayerById(targetId) : null;
+                if (data == null || data.Disconnected) continue;
+
+                string playerName = data.PlayerName ?? (data.DefaultOutfit != null ? data.DefaultOutfit.PlayerName : "");
+                if (string.IsNullOrEmpty(playerName)) continue;
+
+                // Update the player's nametag appropriately (friend code, if enabled, stacks on top)
+                string meetingTag = Utils.GetNameTag(data, playerName);
+                string fcMeetingTag = Utils.GetFriendCodeTag(data);
+                if (!string.IsNullOrEmpty(fcMeetingTag)) meetingTag = fcMeetingTag + "\n" + meetingTag;
+                playerState.NameText.text = meetingTag;
+
+                // Move and resize the nametag to prevent it overlapping with colorblind text.
+                // Extra lift while the game's Colorblind mode shows the colour name under the avatar.
+                float cbY = IsColorBlindMode() ? 0.06f : 0f;
+                if (CheatToggles.seeRoles && CheatToggles.seePlayerInfo)
+                {
+                    playerState.NameText.transform.localPosition = new Vector3(0.33f, 0.08f + cbY, 0f);
+                    playerState.NameText.transform.localScale = new Vector3(0.75f, 0.75f, 0.75f);
+                }
+                else if (CheatToggles.seeRoles || CheatToggles.seePlayerInfo)
+                {
+                    playerState.NameText.transform.localPosition = new Vector3(0.3384f, 0.1125f + cbY, -0.1f);
+                    playerState.NameText.transform.localScale = new Vector3(0.9f, 1f, 1f);
+                }
+                else
+                {
+                    // Reset the position and scale of the nametag to default values
+                    playerState.NameText.transform.localPosition = new Vector3(0.3384f, 0.0311f + cbY, -0.1f);
+                    playerState.NameText.transform.localScale = new Vector3(0.9f, 1f, 1f);
+                }
+            }
+            catch { }
+        }
+    }
+
+    public static void PlayerNametags(PlayerPhysics playerPhysics)
+    {
+        try
+        {
+            if (playerPhysics == null || playerPhysics.myPlayer == null || playerPhysics.myPlayer.cosmetics == null || playerPhysics.myPlayer.Data == null) return;
+
+            string playerName = playerPhysics.myPlayer.CurrentOutfit != null ? playerPhysics.myPlayer.CurrentOutfit.PlayerName : playerPhysics.myPlayer.Data.PlayerName;
+            if (string.IsNullOrEmpty(playerName)) playerName = playerPhysics.myPlayer.Data.PlayerName ?? "";
+
+            string nameTag = Utils.GetNameTag(playerPhysics.myPlayer.Data, playerName);
+
+            // Friend Code ESP: stack the player's friend code on top of the nametag.
+            string fcTag = Utils.GetFriendCodeTag(playerPhysics.myPlayer.Data);
+            if (!string.IsNullOrEmpty(fcTag)) nameTag = fcTag + "\n" + nameTag;
+
+            // Kill Cooldown ESP: stack the impostor's cooldown / "Ready" on top of the nametag.
+            string killCd = KillCooldownEsp.GetLabel(playerPhysics.myPlayer);
+            if (!string.IsNullOrEmpty(killCd)) nameTag = killCd + "\n" + nameTag;
+
+            // Guardian Angel Protect Cooldown ESP: stack the GA's protect cooldown / "Ready" on top of the nametag.
+            string protectCd = GuardianAngelEsp.GetLabel(playerPhysics.myPlayer);
+            if (!string.IsNullOrEmpty(protectCd)) nameTag = protectCd + "\n" + nameTag;
+
+            // Advanced Role Cooldown ESP: per-role ability cooldowns (kill/viper/shapeshift/disappear/vent),
+            // colour-coded and stacked. Suppresses the standalone Kill label while on, so they don't double up.
+            string advCd = AdvancedRoleCooldownEsp.GetLabel(playerPhysics.myPlayer);
+            if (!string.IsNullOrEmpty(advCd)) nameTag = advCd + "\n" + nameTag;
+
+            // Self Invisibility tag: while networked invisibility is active, stack a client-side marker
+            // above our own avatar so it's obvious at a glance that we're currently hidden. Only we see
+            // this - everyone else can't see our avatar at all - and it's purely local (sends nothing).
+            // Gated on ShipStatus like MalumInvisibility itself, since the spoof only runs in a match.
+            if (playerPhysics.myPlayer.AmOwner && CheatToggles.invisibility && ShipStatus.Instance != null)
+                nameTag = "<color=#8EC6FF><size=70%>INVISIBLE</size></color>\n" + nameTag;
+
+            playerPhysics.myPlayer.cosmetics.SetName(nameTag);
+
+            // Move the nameText up to prevent it overlapping with colorblind text or character sprite.
+            if (playerPhysics.myPlayer.cosmetics.nameText != null)
+            {
+                // The player's own name is always the last line of nameTag; everything else (dev/gem tag,
+                // player info, role, friend code, kill/protect cooldown) stacks above it. Lift by one step
+                // per line above the name so the name stays at a consistent height however tall the stack
+                // gets - otherwise extra lines (e.g. the [DEV] tag on top of role + info) drop the name into
+                // the character sprite and, with Colorblind mode on, into the colour-name text beneath it.
+                int linesAbove = 0;
+                for (int i = 0; i < nameTag.Length; i++) if (nameTag[i] == '\n') linesAbove++;
+
+                // Extra lift while the game's Colorblind mode shows the colour name under the player.
+                float cbY = IsColorBlindMode() ? 0.11f : 0f;
+
+                playerPhysics.myPlayer.cosmetics.nameText.transform.localPosition =
+                    new Vector3(0f, linesAbove * 0.093f + cbY, 0f);
+            }
+        }
+        catch { }
+    }
+
+    public static void UpdateChatBubbleColorTag(ChatBubble chatBubble)
+    {
+        if (chatBubble == null || chatBubble.ColorBlindName == null || chatBubble.playerInfo == null) return;
+
+        try
+        {
+            if (CheatToggles.chatColorTags)
+            {
+                int colorId = chatBubble.playerInfo.DefaultOutfit != null 
+                    ? chatBubble.playerInfo.DefaultOutfit.ColorId 
+                    : (chatBubble.playerInfo.Object != null && chatBubble.playerInfo.Object.CurrentOutfit != null 
+                        ? chatBubble.playerInfo.Object.CurrentOutfit.ColorId 
+                        : 0);
+
+                string colorName = "";
+                if (Palette.ColorNames != null && colorId >= 0 && colorId < Palette.ColorNames.Length)
+                {
+                    colorName = TranslationController.Instance != null
+                        ? TranslationController.Instance.GetString(Palette.ColorNames[colorId])
+                        : Palette.ColorNames[colorId].ToString();
+                }
+
+                if (!string.IsNullOrEmpty(colorName))
+                {
+                    if (chatBubble.ColorBlindName.gameObject != null)
+                    {
+                        chatBubble.ColorBlindName.gameObject.SetActive(true);
+                    }
+                    chatBubble.ColorBlindName.enabled = true;
+                    chatBubble.ColorBlindName.text = colorName;
+                }
+            }
+            else if (AmongUs.Data.DataManager.Settings?.Accessibility != null && !AmongUs.Data.DataManager.Settings.Accessibility.ColorBlindMode)
+            {
+                if (chatBubble.ColorBlindName.gameObject != null)
+                {
+                    chatBubble.ColorBlindName.gameObject.SetActive(false);
+                }
+            }
+        }
+        catch { }
+    }
+
+    public static void ChatNametags(ChatBubble chatBubble)
+    {
+        try
+        {
+            if (chatBubble == null || chatBubble.NameText == null) return;
+
+            // Update colorblind text under avatar in chat bubble
+            UpdateChatBubbleColorTag(chatBubble);
+
+            // Let the name + tags wrap onto multiple lines instead of being clipped when long.
+            // The bubble is sized below to grow tall enough to fit the wrapped name plus the
+            // message, so the two don't overlap.
+            chatBubble.NameText.enableWordWrapping = true;
+
+            // Update the player's nametag appropriately
+            if (chatBubble.playerInfo != null)
+            {
+                chatBubble.NameText.text = Utils.GetNameTag(chatBubble.playerInfo, chatBubble.NameText.text, true) + Utils.GetChatExtras(chatBubble.playerInfo);
+            }
+
+            // Dark mode: recolor the bubble and flip the text so it stays readable. Applied both
+            // ways (bubbles are pooled/reused, so we can't leave a stale dark bubble behind).
+            bool dark = CheatToggles.chatDarkMode;
+            if (chatBubble.Background != null)
+                chatBubble.Background.color = dark ? new Color(0.13f, 0.13f, 0.16f, 1f) : Color.white;
+            if (chatBubble.TextArea != null)
+                chatBubble.TextArea.color = dark ? new Color(0.93f, 0.93f, 0.96f, 1f) : Color.black;
+            chatBubble.NameText.color = dark ? Color.white : Color.black;
+
+            // Adjust the chatBubble's size to fit the (possibly wrapped) nametag and message.
+            if (chatBubble.Background != null && chatBubble.TextArea != null)
+            {
+                chatBubble.NameText.ForceMeshUpdate(true, true);
+                float nameH = chatBubble.NameText.GetNotDumbRenderedHeight();
+                float textH = chatBubble.TextArea.GetNotDumbRenderedHeight();
+
+                chatBubble.Background.size = new Vector2(5.52f, 0.2f + nameH + textH);
+                if (chatBubble.MaskArea != null)
+                {
+                    chatBubble.MaskArea.size = chatBubble.Background.size - new Vector2(0f, 0.03f);
+                }
+
+                // Push the message below the (possibly multi-line) name so they don't overlap.
+                // Computed from the name's position each time (absolute, so it can't drift on
+                // pooled/reused bubbles). The name is top-anchored, so it grows downward.
+                Vector3 namePos = chatBubble.NameText.transform.localPosition;
+                Vector3 textPos = chatBubble.TextArea.transform.localPosition;
+                textPos.y = namePos.y - nameH - 0.06f;
+                chatBubble.TextArea.transform.localPosition = textPos;
+            }
+        }
+        catch { }
+    }
+
+    // Fades a chat bubble when its sender was a ghost (dead) AT THE MOMENT THEY SENT IT, so ghost/dead chat
+    // reads as translucent and is easy to tell apart from living players' messages. Only touches alpha, so it
+    // stacks with Dark Mode's recolouring. Runs every frame from ChatController.Update, so it's correct even
+    // on pooled/reused bubbles.
+    private const float GhostChatAlpha = 0.45f;
+
+    // Send-time dead-state per bubble, keyed by the bubble GameObject's stable Unity instance id. We must key
+    // off send time rather than the sender's CURRENT IsDead: otherwise a message typed while alive would
+    // retroactively turn into a ghost message the instant that player is voted out / killed (worst on the
+    // host, who applies the death first). Recorded once per message in ChatController.AddChat; pooled bubbles
+    // reuse the same GameObject, so re-recording on reuse keeps the map bounded to the pool size.
+    private static readonly Dictionary<int, bool> _chatSentAsGhost = new();
+
+    // Called from the ChatController.AddChat postfix for every incoming message, for the freshly-added bubble.
+    public static void RecordChatSendState(ChatBubble chatBubble, bool sentAsGhost)
+    {
+        if (chatBubble == null) return;
+        try { _chatSentAsGhost[chatBubble.gameObject.GetInstanceID()] = sentAsGhost; }
+        catch { }
+    }
+
+    public static void ApplyGhostChatStyle(ChatBubble chatBubble)
+    {
+        if (chatBubble == null) return;
+
+        try
+        {
+            // Prefer the recorded send-time state; fall back to live IsDead only for a bubble we never saw
+            // recorded (e.g. one created before this hook ran), which keeps old behaviour for that rare case.
+            bool sentAsGhost;
+            if (!_chatSentAsGhost.TryGetValue(chatBubble.gameObject.GetInstanceID(), out sentAsGhost))
+                sentAsGhost = chatBubble.playerInfo != null && chatBubble.playerInfo.IsDead;
+
+            // Only the bubble BACKGROUND is greyed for ghost messages - the name, message text and avatar keep
+            // their full colour. Applied both ways because bubbles are pooled/reused.
+            if (chatBubble.Background != null)
+            {
+                var c = chatBubble.Background.color;
+                c.a = sentAsGhost ? GhostChatAlpha : 1f;
+                chatBubble.Background.color = c;
+            }
+
+            // Keep the red "dead" X on messages sent while dead; hide it on messages sent while alive.
+            if (chatBubble.Xmark != null && chatBubble.Xmark.gameObject.activeSelf != sentAsGhost)
+                chatBubble.Xmark.gameObject.SetActive(sentAsGhost);
+        }
+        catch { }
+    }
+
+    public static void SeeGhostsCheat(PlayerPhysics playerPhysics)
+    {
+        try
+        {
+            if (playerPhysics.myPlayer.Data.IsDead && !PlayerControl.LocalPlayer.Data.IsDead)
+            {
+                playerPhysics.myPlayer.Visible = CheatToggles.seeGhosts;
+            }
+        }
+        catch { }
+    }
+
+    public static void FreecamCheat()
+    {
+        try
+        {
+            if (CheatToggles.freecam)
+            {
+                if (Camera.main == null || !PlayerControl.LocalPlayer) return;
+
+                // Disable FollowerCamera once freecam is enabled
+                if (!_freecamActive)
+                {
+                    var folCam = Camera.main.gameObject.GetComponent<FollowerCamera>();
+                    if (folCam != null)
+                    {
+                        folCam.enabled = false;
+                        folCam.Target = null;
+                    }
+
+                    _freecamActive = true;
+                }
+
+                // Prevent the player from moving while in freecam
+                PlayerControl.LocalPlayer.moveable = false;
+
+                // Get keyboard input
+                var movement = new Vector3(Input.GetAxis("Horizontal"), Input.GetAxis("Vertical"), 0.0f);
+
+                // Change the camera's position depending on the keyboard input
+                Camera.main.transform.position = Camera.main.transform.position + movement * 10f * Time.deltaTime;
+            }
+            else
+            {
+                // Re-enable FollowerCamera & movement once freecam is disabled
+                if (!_freecamActive) return;
+                if (PlayerControl.LocalPlayer) PlayerControl.LocalPlayer.moveable = true;
+                if (Camera.main != null)
+                {
+                    var folCam = Camera.main.gameObject.GetComponent<FollowerCamera>();
+                    if (folCam != null)
+                    {
+                        folCam.enabled = true;
+                        folCam.SetTarget(PlayerControl.LocalPlayer);
+                    }
+                }
+                _freecamActive = false;
+            }
+        }
+        catch { }
+    }
+
+    public static void VentESPCheat()
+    {
+        try
+        {
+            if (ShipStatus.Instance == null || ShipStatus.Instance.AllVents == null || PlayerControl.AllPlayerControls == null) return;
+
+            var allVents = ShipStatus.Instance.AllVents;
+            var allPlayers = PlayerControl.AllPlayerControls;
+
+            var ventingPlayers = new List<PlayerControl>();
+            for (int i = 0; i < allPlayers.Count; i++)
+            {
+                var p = allPlayers[i];
+                if (p != null && p.Data != null && !p.Data.IsDead && !p.Data.Disconnected && p.inVent)
+                {
+                    ventingPlayers.Add(p);
+                }
+            }
+
+            bool localInVent = PlayerControl.LocalPlayer != null && PlayerControl.LocalPlayer.inVent;
+            Vent currentLocalVent = Vent.currentVent;
+
+            for (int vIdx = 0; vIdx < allVents.Length; vIdx++)
+            {
+                var vent = allVents[vIdx];
+                if (vent == null || vent.gameObject == null || vent.transform == null) continue;
+
+                // Hide stray navigation arrow buttons if local player is not actively inside this vent
+                if ((!localInVent || currentLocalVent != vent) && vent.Buttons != null)
+                {
+                    for (int b = 0; b < vent.Buttons.Length; b++)
+                    {
+                        var btn = vent.Buttons[b];
+                        if (btn != null && btn.gameObject != null && btn.gameObject.activeSelf)
+                        {
+                            btn.gameObject.SetActive(false);
+                        }
+                    }
+                }
+
+                var textTransform = vent.transform.Find("VentEspText");
+                GameObject textObj = textTransform != null ? textTransform.gameObject : null;
+                TMPro.TextMeshPro tmp = textObj != null ? textObj.GetComponent<TMPro.TextMeshPro>() : null;
+
+                if (!CheatToggles.ventEsp || ventingPlayers.Count == 0)
+                {
+                    if (textObj != null && textObj.activeSelf) textObj.SetActive(false);
+                    if (vent.myRend != null && vent.myRend.color != Color.white) vent.myRend.color = Color.white;
+                    continue;
+                }
+
+                var occupants = new List<PlayerControl>();
+                for (int pIdx = 0; pIdx < ventingPlayers.Count; pIdx++)
+                {
+                    var p = ventingPlayers[pIdx];
+                    if (p != null && Vector2.Distance(p.transform.position, vent.transform.position) < 1.5f)
+                    {
+                        occupants.Add(p);
+                    }
+                }
+
+                if (occupants.Count == 0)
+                {
+                    if (textObj != null && textObj.activeSelf) textObj.SetActive(false);
+                    if (vent.myRend != null && vent.myRend.color != Color.white) vent.myRend.color = Color.white;
+                    continue;
+                }
+
+                if (textObj == null)
+                {
+                    textObj = new GameObject("VentEspText");
+                    textObj.transform.SetParent(vent.transform, false);
+                    textObj.transform.localPosition = new Vector3(0f, 0.55f, -10f);
+                    textObj.transform.localScale = Vector3.one;
+
+                    tmp = textObj.AddComponent<TMPro.TextMeshPro>();
+                    tmp.fontSize = 2.2f;
+                    tmp.alignment = TMPro.TextAlignmentOptions.Center;
+                }
+                else if (tmp == null)
+                {
+                    tmp = textObj.GetComponent<TMPro.TextMeshPro>() ?? textObj.AddComponent<TMPro.TextMeshPro>();
+                    tmp.fontSize = 2.2f;
+                    tmp.alignment = TMPro.TextAlignmentOptions.Center;
+                }
+
+                // Ensure it always renders above all walls, shadows, and room objects
+                if (PlayerControl.LocalPlayer?.cosmetics?.nameText != null)
+                {
+                    tmp.font = PlayerControl.LocalPlayer.cosmetics.nameText.font;
+                    tmp.fontSharedMaterial = PlayerControl.LocalPlayer.cosmetics.nameText.fontSharedMaterial;
+                    tmp.sortingLayerID = PlayerControl.LocalPlayer.cosmetics.nameText.sortingLayerID;
+                }
+                tmp.sortingOrder = 32767;
+                textObj.transform.localPosition = new Vector3(0f, 0.55f, -10f);
+
+                var lines = new List<string>();
+                for (int oIdx = 0; oIdx < occupants.Count; oIdx++)
+                {
+                    var occ = occupants[oIdx];
+                    if (occ == null || occ.Data == null) continue;
+
+                    int colorId = occ.Data.DefaultOutfit != null 
+                        ? occ.Data.DefaultOutfit.ColorId 
+                        : (occ.CurrentOutfit != null ? occ.CurrentOutfit.ColorId : 0);
+
+                    string colorName = "";
+                    if (Palette.ColorNames != null && colorId >= 0 && colorId < Palette.ColorNames.Length)
+                    {
+                        colorName = TranslationController.Instance != null 
+                            ? TranslationController.Instance.GetString(Palette.ColorNames[colorId]) 
+                            : Palette.ColorNames[colorId].ToString();
+                    }
+
+                    string colorHex = (Palette.PlayerColors != null && colorId >= 0 && colorId < Palette.PlayerColors.Length)
+                        ? ColorUtility.ToHtmlStringRGB(Palette.PlayerColors[colorId])
+                        : "FFFFFF";
+
+                    string playerName = occ.Data.PlayerName ?? (occ.Data.DefaultOutfit != null ? occ.Data.DefaultOutfit.PlayerName : "Player");
+                    string roleName = occ.Data.RoleType.ToString();
+                    string roleHex = occ.Data.Role != null ? ColorUtility.ToHtmlStringRGB(occ.Data.Role.TeamColor) : "00FFFF";
+
+                    lines.Add($"<color=#{colorHex}>{playerName}</color> <color=#FFAA00>[{colorName}]</color>\n<size=80%><color=#{roleHex}>{roleName}</color></size>");
+                }
+
+                tmp.text = string.Join("\n", lines);
+                if (!textObj.activeSelf) textObj.SetActive(true);
+                if (vent.myRend != null) vent.myRend.color = new Color(1f, 0.45f, 0.45f, 1f);
+            }
+        }
+        catch { }
+    }
+}
